@@ -154,26 +154,37 @@ def build_village_summary_frame(provider_rows: pd.DataFrame, run_id: str) -> pd.
         ]
         if column in provider_rows.columns
     ]
+    index_columns = [
+        "village_id",
+        "state",
+        "district",
+        "block",
+        "village",
+        "lgd_code",
+        "latitude",
+        "longitude",
+        "coordinate_source",
+        *metadata_columns,
+    ]
+    # pivot_table drops any row with a blank index value, which silently
+    # removed villages missing an LGD code or coordinates. Group on a
+    # placeholder instead and restore the blanks afterwards.
+    blank = "__blank__"
+    pivot_source = provider_rows.copy()
+    for column in index_columns:
+        if column in pivot_source.columns:
+            pivot_source[column] = pivot_source[column].astype(object).where(pivot_source[column].notna(), blank)
     village_summary = (
-        provider_rows.pivot_table(
-            index=[
-                "village_id",
-                "state",
-                "district",
-                "block",
-                "village",
-                "lgd_code",
-                "latitude",
-                "longitude",
-                "coordinate_source",
-                *metadata_columns,
-            ],
+        pivot_source.pivot_table(
+            index=index_columns,
             columns="provider",
             values="coverage_score",
             aggfunc="first",
         )
         .reset_index()
     )
+    for column in index_columns:
+        village_summary[column] = village_summary[column].where(village_summary[column] != blank, None)
     renamed_columns: dict[str, str] = {}
     for column in village_summary.columns:
         if column in {
@@ -200,7 +211,9 @@ def build_run_metadata_frame(
     run_id: str,
     source_recency: dict[str, str],
 ) -> pd.DataFrame:
-    village_count = int(provider_rows["village_id"].nunique()) if "village_id" in provider_rows.columns else 0
+    # village_id restarts at 1 in every district, so count it per district.
+    village_keys = [column for column in ["state", "district", "village_id"] if column in provider_rows.columns]
+    village_count = int(provider_rows[village_keys].drop_duplicates().shape[0]) if "village_id" in village_keys else 0
     provider_count = int(provider_rows["provider"].nunique()) if "provider" in provider_rows.columns else 0
     summary = {
         "run_id": run_id,
