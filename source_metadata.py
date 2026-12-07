@@ -1,9 +1,24 @@
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
+
+
+# Ookla open data is published quarterly; the pipeline uses this dataset (see drive_assets.py).
+OOKLA_DATASET_STEM = "ookla_mobile_tiles_q1_2026"
+_QUARTER_MONTHS = {1: "Jan-Mar", 2: "Apr-Jun", 3: "Jul-Sep", 4: "Oct-Dec"}
+
+
+def ookla_period_label(stem: str = OOKLA_DATASET_STEM) -> str:
+    """Return e.g. 'Q1 2026 (Jan-Mar)' from a stem like 'ookla_mobile_tiles_q1_2026'."""
+    match = re.search(r"q([1-4])_(\d{4})", stem.lower())
+    if not match:
+        return "Not available"
+    quarter, year = int(match.group(1)), match.group(2)
+    return f"Q{quarter} {year} ({_QUARTER_MONTHS[quarter]})"
 
 
 def _iso_utc_from_timestamp(timestamp: float) -> str:
