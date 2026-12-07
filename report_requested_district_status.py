@@ -95,8 +95,43 @@ def district_recency(output_dir: Path, matched_state: str, provider_csv: Path | 
     return recency
 
 
-def district_status_rows(requested_districts_csv: Path, source_csv: Path) -> pd.DataFrame:
+# Fields that describe a district's last pipeline run. When that district's
+# folder is not on disk (a rolling refresh rebuilds one district on a fresh
+# runner), these are carried forward from the previous status file instead of
+# resetting the district to pending_fetch.
+CARRIED_STATUS_FIELDS = [
+    "status",
+    "confidence_level",
+    "has_tower_enrichment",
+    "has_opencellid_file",
+    "opencellid_file_size_bytes",
+    "output_dir",
+    "opencellid_data_as_of",
+    "opencellid_recency_basis",
+    "ookla_data_as_of",
+    "ookla_recency_basis",
+    "data_as_of",
+]
+NOT_CARRIED_STATUSES = {"pending_fetch", "source_missing"}
+
+
+def load_previous_status(path: Path) -> dict[tuple[str, str], dict[str, object]]:
+    if not path.exists():
+        return {}
+    previous = pd.read_csv(path, low_memory=False, keep_default_na=False)
+    return {
+        district_key(str(row["requested_state"]), str(row["requested_district"])): row
+        for row in previous.to_dict("records")
+    }
+
+
+def district_status_rows(
+    requested_districts_csv: Path,
+    source_csv: Path,
+    previous_status_csv: Path | None = None,
+) -> pd.DataFrame:
     requested = load_requested_districts(requested_districts_csv)
+    previous_status = load_previous_status(previous_status_csv if previous_status_csv is not None else STATUS_CSV)
     source_df = pd.read_csv(source_csv, low_memory=False)
     source_df["canonical_state"] = source_df["login_info-state_name"].map(canonicalize_state)
     source_df["canonical_district"] = source_df["login_info-district_name"].map(canonicalize_district)
@@ -144,34 +179,41 @@ def district_status_rows(requested_districts_csv: Path, source_csv: Path) -> pd.
         else:
             status = "source_missing"
 
-        rows.append(
-            {
-                "requested_state": requested_state,
-                "requested_district": requested_district,
-                "matched_state": matched_state,
-                "matched_district": matched_district,
-                "matched_key_normalized": f"{matched_key_norm[0]} | {matched_key_norm[1]}",
-                "status": status,
-                "confidence_level": confidence_level_for_status(status),
-                "source_row_count": source_row_count,
-                "source_village_count": source_village_count,
-                "has_tower_enrichment": has_tower_enrichment,
-                "has_opencellid_file": has_opencellid_file,
-                "opencellid_file_size_bytes": opencellid_file_size,
-                "output_dir": str(chosen_dir.resolve()) if chosen_dir else "",
-                **(
-                    district_recency(chosen_dir or candidate_dirs[0], matched_state)
-                    if candidate_dirs
-                    else {
-                        "opencellid_data_as_of": "",
-                        "opencellid_recency_basis": "",
-                        "ookla_data_as_of": "",
-                        "ookla_recency_basis": "",
-                        "data_as_of": "",
-                    }
-                ),
-            }
-        )
+        row = {
+            "requested_state": requested_state,
+            "requested_district": requested_district,
+            "matched_state": matched_state,
+            "matched_district": matched_district,
+            "matched_key_normalized": f"{matched_key_norm[0]} | {matched_key_norm[1]}",
+            "status": status,
+            "confidence_level": confidence_level_for_status(status),
+            "source_row_count": source_row_count,
+            "source_village_count": source_village_count,
+            "has_tower_enrichment": has_tower_enrichment,
+            "has_opencellid_file": has_opencellid_file,
+            "opencellid_file_size_bytes": opencellid_file_size,
+            "output_dir": str(chosen_dir.resolve()) if chosen_dir else "",
+            **(
+                district_recency(chosen_dir or candidate_dirs[0], matched_state)
+                if candidate_dirs
+                else {
+                    "opencellid_data_as_of": "",
+                    "opencellid_recency_basis": "",
+                    "ookla_data_as_of": "",
+                    "ookla_recency_basis": "",
+                    "data_as_of": "",
+                }
+            ),
+        }
+        previous_row = previous_status.get(district_key(requested_state, requested_district))
+        nothing_on_disk = chosen_dir is None and not has_opencellid_file
+        if (
+            nothing_on_disk
+            and previous_row is not None
+            and str(previous_row.get("status", "")) not in NOT_CARRIED_STATUSES
+        ):
+            row.update({field: previous_row[field] for field in CARRIED_STATUS_FIELDS if field in previous_row})
+        rows.append(row)
 
     return pd.DataFrame(rows).sort_values(["status", "requested_state", "requested_district"]).reset_index(drop=True)
 

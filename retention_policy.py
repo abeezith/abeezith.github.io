@@ -46,8 +46,12 @@ def retention_config(config: dict[str, Any]) -> dict[str, Any]:
 def copy_current_outputs(weekly_dir: Path, provider_csv: Path) -> list[Path]:
     weekly_dir.mkdir(parents=True, exist_ok=True)
     copied: list[Path] = []
-    sources = {"village_provider_signal_estimate.csv": provider_csv, **RAW_OUTPUT_FILES}
-    for name, source in sources.items():
+    # The all-district table arrives gzipped; store it as plain CSV so the
+    # .csv name matches its contents for later readers.
+    provider_target = weekly_dir / "village_provider_signal_estimate.csv"
+    pd.read_csv(provider_csv, low_memory=False, compression="infer").to_csv(provider_target, index=False)
+    copied.append(provider_target)
+    for name, source in RAW_OUTPUT_FILES.items():
         if not source.exists():
             continue
         target = weekly_dir / name
@@ -80,7 +84,11 @@ def load_provider_frames(weekly_dirs: list[Path]) -> pd.DataFrame:
     if not frames:
         return pd.DataFrame()
     combined = pd.concat(frames, ignore_index=True)
-    combined["snapshot_captured_at_utc"] = pd.to_datetime(combined["snapshot_captured_at_utc"], errors="coerce", utc=True)
+    # format="ISO8601" accepts timestamps with and without fractional seconds;
+    # without it, pandas guesses one format and turns the others into NaT.
+    combined["snapshot_captured_at_utc"] = pd.to_datetime(
+        combined["snapshot_captured_at_utc"], errors="coerce", utc=True, format="ISO8601"
+    )
     return combined
 
 
@@ -144,7 +152,7 @@ def build_monthly_rollup(weekly_dirs: list[Path], monthly_dir: Path) -> Path | N
     if frame.empty:
         return None
 
-    frame["bucket_month"] = frame["snapshot_captured_at_utc"].dt.to_period("M").astype(str)
+    frame["bucket_month"] = frame["snapshot_captured_at_utc"].dt.tz_convert(None).dt.to_period("M").astype(str)
     bucket_label = monthly_dir.name
     current_month = frame[frame["bucket_month"] == bucket_label].copy()
     if current_month.empty:
@@ -216,7 +224,11 @@ def build_annual_rollup(monthly_root: Path, annual_dir: Path) -> Path | None:
         }
         return pd.Series(result)
 
-    annual_frame = combined.groupby(["state", "district", "provider"], dropna=False, sort=True).apply(aggregate).reset_index(drop=True)
+    # Iterate instead of groupby().apply(): pandas 3 no longer passes the
+    # grouping columns to apply(), so aggregate() could not read state/district.
+    annual_frame = pd.DataFrame(
+        [aggregate(group) for _, group in combined.groupby(["state", "district", "provider"], dropna=False, sort=True)]
+    ).reset_index(drop=True)
     annual_dir.mkdir(parents=True, exist_ok=True)
     output_path = annual_dir / "annual_district_provider_rollup.csv"
     annual_frame.to_csv(output_path, index=False)
