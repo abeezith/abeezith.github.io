@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 
 from archive_utils import archive_existing_path
+from source_metadata import ookla_period_label
 from generate_provider_map import (
     PROVIDER_STYLES,
     SCORE_COLORS,
@@ -52,6 +53,20 @@ def confidence_level_for_status(status: str) -> str:
     if status == "source_missing":
         return "none"
     return "pending"
+
+
+def _clean_str(value: object) -> str:
+    return "" if pd.isna(value) else str(value).strip()
+
+
+def opencellid_date_range(status_df: pd.DataFrame) -> str:
+    if "opencellid_data_as_of" not in status_df.columns:
+        return "Not available"
+    dates = pd.to_datetime(status_df["opencellid_data_as_of"], errors="coerce", utc=True).dropna()
+    if dates.empty:
+        return "Not available"
+    first, last = dates.min().strftime("%Y-%m-%d"), dates.max().strftime("%Y-%m-%d")
+    return first if first == last else f"{first} to {last}"
 
 
 def build_status_records(summary_df: pd.DataFrame, status_df: pd.DataFrame) -> list[dict[str, object]]:
@@ -111,6 +126,7 @@ def build_status_records(summary_df: pd.DataFrame, status_df: pd.DataFrame) -> l
                 "tower_rows": tower_rows,
                 "non_unknown_rows": non_unknown_rows,
                 "data_as_of": str(getattr(row, "data_as_of", "") or ""),
+                "opencellid_data_as_of": _clean_str(getattr(row, "opencellid_data_as_of", "")),
                 "provider_csv_updated": fmt_timestamp(provider_csv) if provider_csv else "",
                 "tower_file_updated": fmt_timestamp(tower_file) if tower_file else "",
             }
@@ -139,6 +155,8 @@ def build_html(
     status_records = build_status_records(summary_df, status_df)
     total_villages = int(summary_df["village_count"].sum())
     total_gps_villages = int(summary_df["gps_village_count"].sum())
+    ookla_period = ookla_period_label()
+    opencellid_range = opencellid_date_range(status_df)
 
     return f"""<!DOCTYPE html>
 <html lang="en">
@@ -390,6 +408,23 @@ def build_html(
       top: 0;
       z-index: 1;
     }}
+    .caveat-panel {{
+      background: #fff6e0;
+      border-color: #e5cf95;
+      font-size: 12.5px;
+    }}
+    .caveat-panel ul {{
+      margin: 6px 0 0 16px;
+      padding: 0;
+    }}
+    .caveat-panel li {{
+      margin-bottom: 4px;
+    }}
+    .popup-caveat {{
+      margin-top: 6px;
+      font-size: 11px;
+      color: #6b5a2e;
+    }}
     .quality-note {{
       font-size: 12px;
       color: #556255;
@@ -477,6 +512,17 @@ def build_html(
     <aside id="sidebar">
       <h1>Requested District Connectivity</h1>
       <div class="muted">One combined village map for all generated districts. Use the state and district selectors to narrow the view without leaving the page.</div>
+
+      <div class="panel caveat-panel">
+        <div><strong>Data sources and caveats</strong></div>
+        <div>OpenCellID towers: snapshot dated {opencellid_range}</div>
+        <div>Ookla speed tiles: {ookla_period}</div>
+        <ul>
+          <li>Scores are estimates from tower locations and speed-test tiles. They are not live or measured signal at the village.</li>
+          <li>Ookla tiles are not provider-specific; they reflect all operators combined.</li>
+          <li>Verify on the ground before planning activities that depend on connectivity.</li>
+        </ul>
+      </div>
 
       <div class="tabs">
         <button id="mapTab" class="tab-btn active" type="button">Map</button>
@@ -568,7 +614,7 @@ def build_html(
           <div class="status-card"><strong>{status_counts.get("fallback_no_tower_evidence", 0)}</strong> fallback, no tower evidence</div>
           <div class="status-card"><strong>{status_counts.get("source_missing", 0)}</strong> source missing</div>
         </div>
-        <div class="quality-note">Data quality indicators below reflect current local outputs: village-level source row availability, mapped village count, GPS coverage among mapped villages, whether an OpenCellID district file exists, whether tower-backed provider rows were actually used, and the last modified timestamps of the provider CSV and district tower file.</div>
+        <div class="quality-note">Data quality indicators below reflect current local outputs: village-level source row availability, mapped village count, GPS coverage among mapped villages, whether an OpenCellID district file exists, whether tower-backed provider rows were actually used, and the OpenCellID snapshot date, the Ookla quarter used, and when the provider CSV was built. Signal scores are estimates, not live or measured signal; Ookla tiles are not provider-specific.</div>
         <div class="status-table-wrap">
           <table class="status-table">
             <thead>
@@ -596,6 +642,7 @@ def build_html(
     const scoreOrder = {json.dumps(SCORE_ORDER)};
     const scoreColors = {json.dumps(SCORE_COLORS)};
     const providerStyles = {json.dumps(PROVIDER_STYLES)};
+    const ooklaPeriod = {json.dumps(ookla_period)};
     const stateOptions = {json.dumps(states)};
     const districtOptions = {json.dumps(district_map)};
     const districtStatusMap = {json.dumps(status_map)};
@@ -702,10 +749,10 @@ def build_html(
       for (const pair of limited) {{
         const status = districtStatusMap[`${{pair.state}}|||${{pair.district}}`] || "pending_fetch";
         const record = statusRecords.find((row) => row.requested_state === pair.state && row.requested_district === pair.district);
-        const updatedDate = record && record.data_as_of ? String(record.data_as_of).slice(0, 10) : "Not available";
+        const updatedDate = record && record.opencellid_data_as_of ? String(record.opencellid_data_as_of).slice(0, 10) : "Not available";
         const item = document.createElement("div");
         item.className = "district-status-item";
-        item.innerHTML = `<strong>${{pair.state}} | ${{pair.district}}</strong><span class="status-tag" style="background:${{statusColor(status)}}22;color:${{statusColor(status)}};border:1px solid ${{statusColor(status)}}55">${{statusLabel(status)}}</span><small>Updated: ${{updatedDate}}</small>`;
+        item.innerHTML = `<strong>${{pair.state}} | ${{pair.district}}</strong><span class="status-tag" style="background:${{statusColor(status)}}22;color:${{statusColor(status)}};border:1px solid ${{statusColor(status)}}55">${{statusLabel(status)}}</span><small>OpenCellID: ${{updatedDate}} · Ookla: ${{ooklaPeriod}}</small>`;
         districtStatusList.appendChild(item);
       }}
       if (pairs.length > limited.length) {{
@@ -738,9 +785,7 @@ def build_html(
         const towerText = row.tower_file_exists
           ? `${{row.tower_rows}} provider rows with tower distance`
           : "No OpenCellID district file";
-        const recencyText = row.provider_csv_updated || row.tower_file_updated
-          ? `Provider CSV: ${{row.provider_csv_updated || "NA"}}<br/>Tower file: ${{row.tower_file_updated || "NA"}}`
-          : "Not available";
+        const recencyText = `OpenCellID: ${{row.opencellid_data_as_of ? String(row.opencellid_data_as_of).slice(0, 10) : "NA"}}<br/>Ookla: ${{ooklaPeriod}}<br/>Provider CSV built: ${{row.provider_csv_updated || "NA"}}`;
         tr.innerHTML = `
           <td><strong>${{row.requested_state}} | ${{row.requested_district}}</strong><div class="tiny-tag">Matched: ${{row.matched_district}}</div></td>
           <td><span class="status-tag" style="background:${{statusColor(row.status)}}22;color:${{statusColor(row.status)}};border:1px solid ${{statusColor(row.status)}}55">${{statusLabel(row.status)}}</span></td>
@@ -885,6 +930,7 @@ def build_html(
             <tr><td><strong>Provider</strong></td><td><strong>Score</strong></td><td><strong>Nearest tower km</strong></td><td><strong>Towers</strong></td><td><strong>Best dBm</strong></td></tr>
             ${{providerRowsHtml(feature)}}
           </table>
+          <div class="popup-caveat">Estimate only, not live or measured signal. Ookla data (${{ooklaPeriod}}) is not provider-specific.</div>
         </div>
       `;
     }}
