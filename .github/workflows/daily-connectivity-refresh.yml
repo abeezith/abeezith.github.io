@@ -114,6 +114,7 @@ jobs:
             --requested-districts-csv runtime_inputs/phi_requested_districts.csv
 
       - name: Refresh all requested districts from current sources
+        id: refresh
         env:
           OPENCELLID_TOKEN: ${{ secrets.OPENCELLID_TOKEN }}
         run: |
@@ -124,6 +125,20 @@ jobs:
             --requested-state "${{ steps.target.outputs.state }}" \
             --requested-district "${{ steps.target.outputs.district }}" \
             --force-refresh
+
+      # Checkpoint fetched OpenCellID tower data immediately, so a failure in
+      # any later step does not lose the day's request credits. Runs even if
+      # the refresh step itself fails part-way, to keep whatever was fetched.
+      - name: Checkpoint fetched OpenCellID towers
+        if: always() && steps.refresh.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencellid-towers-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            outputs/requested_districts/**/opencellid*.csv.gz
+            outputs/requested_districts/data/shared_opencellid_pool.csv.gz
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Combine current district provider estimates
         run: |
