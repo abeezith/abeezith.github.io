@@ -299,3 +299,36 @@ def test_single_district_enrich_leaves_other_district_folders_and_summary(tmp_pa
         assert path.read_bytes() == before[pair], f"{pair} provider file changed"
     summary = pd.read_csv(district_root / "requested_district_summary.csv")
     assert district_pairs(summary) == set(DISTRICTS)
+
+
+def test_rotation_spelling_matches_aliased_district():
+    import enrich_requested_districts_from_stoptb as enrich
+
+    item = {"requested_state": "Andhra Pradesh", "requested_district": "Alluri Sitarama Raju"}
+    assert enrich.requested_matches_filter(item, "Andhra Pradesh", "Alluri Sita Ramaraju")
+    parvathipuram = {"requested_state": "Andhra Pradesh", "requested_district": "Parvathipuram Manyam"}
+    assert enrich.requested_matches_filter(parvathipuram, "andhra pradesh", "Parvathipuram")
+    assert not enrich.requested_matches_filter(item, "Andhra Pradesh", "Koraput")
+
+
+def test_site_uses_carried_rows_when_district_folder_missing(tmp_path, monkeypatch):
+    import generate_requested_districts_site as site
+
+    site_root = tmp_path / "outputs" / "requested_districts_site"
+    site_root.mkdir(parents=True)
+    monkeypatch.setattr(site, "SITE_ROOT", site_root)
+    present = site_root / "koraput.csv"
+    provider_rows("Odisha", "Koraput").to_csv(present, index=False)
+    combined = tmp_path / "combined.csv.gz"
+    pd.concat([provider_rows("Karnataka", "Bidar")], ignore_index=True).to_csv(combined, index=False, compression="gzip")
+    summary = pd.DataFrame(
+        [
+            {"state": "Odisha", "district": "Koraput", "relative_provider_csv": "koraput.csv", "row_count": 4, "gps_village_count": 2},
+            {"state": "Karnataka", "district": "Bidar", "relative_provider_csv": "missing/bidar.csv", "row_count": 4, "gps_village_count": 1},
+            {"state": "Maharashtra", "district": "Dhule", "relative_provider_csv": "missing/dhule.csv", "row_count": 2, "gps_village_count": 1},
+        ]
+    )
+    features = site.load_combined_features(summary, combined)
+    districts = {feature["properties"].get("district") for feature in features}
+    assert {"Koraput", "Bidar"} <= districts
+    assert "Dhule" not in districts
