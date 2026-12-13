@@ -21,13 +21,45 @@ SITE_ROOT = ROOT / "outputs" / "requested_districts_site"
 OUTPUT_HTML = SITE_ROOT / "index.html"
 PAGES_OUTPUT_HTML = ROOT / "docs" / "networkmap" / "index.html"
 SUMMARY_JSON = ROOT / "outputs" / "requested_districts" / "requested_district_summary.json"
+COMBINED_PROVIDER_CSV = ROOT / "outputs" / "requested_district_provider_rows.csv.gz"
 
 
-def load_combined_features(summary_df: pd.DataFrame) -> list[dict[str, object]]:
+def district_rows_from_combined(combined: pd.DataFrame, state: str, district: str) -> pd.DataFrame:
+    if combined.empty or not {"state", "district"}.issubset(combined.columns):
+        return pd.DataFrame()
+    mask = (combined["state"].astype(str).str.strip().str.casefold() == str(state).strip().casefold()) & (
+        combined["district"].astype(str).str.strip().str.casefold() == str(district).strip().casefold()
+    )
+    return combined[mask]
+
+
+def load_combined_features(
+    summary_df: pd.DataFrame, combined_provider_csv: Path = COMBINED_PROVIDER_CSV
+) -> list[dict[str, object]]:
+    """Build map features for every district in the summary.
+
+    A rolling refresh rebuilds only one district on a fresh runner, so the
+    other districts' provider files are not on disk. Their rows come from the
+    all-district provider table, which carries them forward from the last
+    retained snapshot. A district with no rows anywhere is skipped, not fatal.
+    """
+    combined: pd.DataFrame | None = None
     all_features: list[dict[str, object]] = []
     for row in summary_df.itertuples(index=False):
-        provider_csv = (SITE_ROOT / getattr(row, "relative_provider_csv")).resolve()
-        provider_df = pd.read_csv(provider_csv)
+        provider_csv = (SITE_ROOT / str(getattr(row, "relative_provider_csv"))).resolve()
+        if provider_csv.exists():
+            provider_df = pd.read_csv(provider_csv)
+        else:
+            if combined is None:
+                combined = (
+                    pd.read_csv(combined_provider_csv, low_memory=False, compression="infer")
+                    if combined_provider_csv.exists()
+                    else pd.DataFrame()
+                )
+            provider_df = district_rows_from_combined(combined, getattr(row, "state"), getattr(row, "district"))
+            if provider_df.empty:
+                print(f"Skipping {getattr(row, 'state')} / {getattr(row, 'district')} on the map: no provider rows found.")
+                continue
         _, features = build_feature_rows(provider_df)
         for feature in features:
             feature["properties"]["summary_row_count"] = int(getattr(row, "row_count"))

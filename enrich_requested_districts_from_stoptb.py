@@ -368,9 +368,13 @@ def fill_source_coordinate_gaps(
 
 
 def requested_matches_filter(item: dict[str, str], requested_state: str, requested_district: str) -> bool:
-    if requested_state and normalize_text(item["requested_state"]) != normalize_text(requested_state):
+    # Items are canonicalized on load, so canonicalize the filter the same way:
+    # the rotation passes the raw CSV spelling (e.g. "Alluri Sita Ramaraju").
+    if requested_state and normalize_text(item["requested_state"]) != normalize_text(canonicalize_state(requested_state)):
         return False
-    if requested_district and normalize_text(item["requested_district"]) != normalize_text(requested_district):
+    if requested_district and normalize_text(item["requested_district"]) != normalize_text(
+        canonicalize_district(requested_district)
+    ):
         return False
     return True
 
