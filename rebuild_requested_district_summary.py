@@ -77,15 +77,33 @@ def district_recency(output_dir: Path, provider_csv: Path, matched_state: str) -
     return recency
 
 
+def load_previous_summary(path: Path) -> dict[tuple[str, str], dict[str, object]]:
+    if not path.exists():
+        return {}
+    previous = pd.read_csv(path, low_memory=False, keep_default_na=False)
+    return {
+        (str(row["state"]).strip().casefold(), str(row["district"]).strip().casefold()): row
+        for row in previous.to_dict("records")
+    }
+
+
 def main() -> None:
     status_df = pd.read_csv(STATUS_CSV)
     present = status_df[status_df["status"] != "source_missing"].copy()
+    # A rolling refresh rebuilds one district on a fresh runner, so the other
+    # districts' provider files are not on disk. Keep their last summary rows.
+    previous_summary = load_previous_summary(SUMMARY_CSV)
 
     rows: list[dict[str, object]] = []
     for row in present.itertuples(index=False):
-        output_dir = Path(str(row.output_dir))
-        village_csv = output_dir / "outputs" / "village_provider_signal_estimate.csv"
-        if not village_csv.exists():
+        raw_output_dir = "" if pd.isna(row.output_dir) else str(row.output_dir).strip()
+        # An empty output_dir would resolve to the repo root's own outputs/ folder.
+        output_dir = Path(raw_output_dir) if raw_output_dir else None
+        village_csv = output_dir / "outputs" / "village_provider_signal_estimate.csv" if output_dir else None
+        if village_csv is None or not village_csv.exists():
+            carried = previous_summary.get((str(row.requested_state).strip().casefold(), str(row.requested_district).strip().casefold()))
+            if carried is not None:
+                rows.append(carried)
             continue
         provider_df = pd.read_csv(village_csv, low_memory=False)
         village_count = int(provider_df["village_id"].nunique()) if "village_id" in provider_df.columns else int(
