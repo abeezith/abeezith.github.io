@@ -332,3 +332,16 @@ def test_site_uses_carried_rows_when_district_folder_missing(tmp_path, monkeypat
     districts = {feature["properties"].get("district") for feature in features}
     assert {"Koraput", "Bidar"} <= districts
     assert "Dhule" not in districts
+
+
+def test_coverage_check_flags_districts_missing_from_combined_table(tmp_path):
+    import check_district_coverage as coverage
+
+    summary = tmp_path / "summary.csv"
+    pd.DataFrame([{"state": "Odisha", "district": "Koraput"}, {"state": "Karnataka", "district": "Bidar"}]).to_csv(summary, index=False)
+    partial = tmp_path / "partial.csv.gz"
+    provider_rows("Odisha", "Koraput").to_csv(partial, index=False, compression="gzip")
+    assert coverage.missing_districts(partial, summary) == [("karnataka", "bidar")]
+    full = tmp_path / "full.csv.gz"
+    pd.concat([provider_rows("Odisha", "Koraput"), provider_rows("Karnataka", "Bidar")]).to_csv(full, index=False, compression="gzip")
+    assert coverage.missing_districts(full, summary) == []
