@@ -17,7 +17,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -85,7 +85,19 @@ jobs:
           GOOGLE_DRIVE_FOLDER_ID: ${{ vars.GOOGLE_DRIVE_FOLDER_ID }}
         run: |
           python drive_assets.py download-inputs --folder-id "$GOOGLE_DRIVE_FOLDER_ID" --destination runtime_inputs
-          python drive_assets.py download-retention --folder-id "$GOOGLE_DRIVE_FOLDER_ID" --destination outputs/retention
+
+      # Retained snapshots live on the connectivity-data branch, because the
+      # Drive service account has no storage quota and cannot upload files.
+      - name: Check out retained snapshots
+        uses: actions/checkout@v4
+        with:
+          ref: connectivity-data
+          path: data_store
+
+      - name: Restore retained snapshots
+        run: |
+          mkdir -p outputs/retention
+          if [ -d data_store/retention ]; then cp -a data_store/retention/. outputs/retention/; fi
 
       - name: Select today's district refresh target
         id: target
@@ -129,17 +141,29 @@ jobs:
         run: |
           python collect_requested_provider_rows.py
 
+      - name: Check every published district is present
+        run: |
+          python check_district_coverage.py
+
       - name: Apply retention policy
         run: |
           python retention_policy.py --config config.yaml --provider-csv outputs/requested_district_provider_rows.csv.gz
 
-      - name: Upload retained snapshots
-        env:
-          GOOGLE_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}
-          GOOGLE_SERVICE_ACCOUNT_FILE: ${{ secrets.GOOGLE_SERVICE_ACCOUNT_FILE }}
-          GOOGLE_DRIVE_FOLDER_ID: ${{ vars.GOOGLE_DRIVE_FOLDER_ID }}
+      - name: Save retained snapshots
+        shell: bash
         run: |
-          python drive_assets.py upload-retention --folder-id "$GOOGLE_DRIVE_FOLDER_ID" --source outputs/retention
+          rm -rf data_store/retention
+          mkdir -p data_store/retention
+          cp -a outputs/retention/. data_store/retention/
+          cd data_store
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          # One commit only: retention_policy.py already decides what to keep,
+          # so old snapshots should not pile up in branch history.
+          git checkout --orphan snapshot
+          git add -A
+          git commit -q -m "Retained connectivity snapshots ${{ github.run_id }}"
+          git push --force origin snapshot:connectivity-data
 
       - name: Sync latest estimates to Google Sheets
         env:
