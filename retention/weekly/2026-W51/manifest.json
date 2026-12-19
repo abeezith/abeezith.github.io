@@ -1,0 +1,12 @@
+{
+  "captured_at_utc": "2026-12-19T00:49:38.416384Z",
+  "sources": [
+    "village_provider_signal_estimate.csv",
+    "village_connectivity_summary.xlsx",
+    "village_connectivity.geojson",
+    "requested_district_status.csv",
+    "requested_district_summary.csv",
+    "requested_district_status.json",
+    "requested_district_status.md"
+  ]
+}

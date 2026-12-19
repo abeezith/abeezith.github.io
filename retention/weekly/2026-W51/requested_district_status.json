@@ -1,0 +1,12 @@
+{
+  "requested_district_count": 27,
+  "status_counts": {
+    "fallback_no_tower_evidence": 11,
+    "completed_tower_enriched": 8,
+    "fallback_tower_enriched": 5,
+    "fetched_no_tower_evidence": 2,
+    "source_missing": 1
+  },
+  "requested_district_source": "runtime_inputs/phi_requested_districts.csv",
+  "source_screening_file": "runtime_inputs/stoptb_ben_screen_30_Jun_2026_mapped.csv"
+}
